@@ -1,14 +1,13 @@
 import {
   BaseCaptcha,
+  CanvasAdapter,
   CanvasSurface,
-  CaptchaAdapter,
-  loadImage,
   type CaptchaContext,
   type CaptchaData,
   type CaptchaHooks,
   type TrackPoint,
 } from 'xq-captcha-core';
-import { DEFAULT_BG, resolveOptions, type Options } from './core/options';
+import { resolveOptions, type Options } from './core/options';
 import { BOUND_ATTR, CLS, SEL } from './core/selectors';
 import { ClickHandler } from './click/click-handler';
 import { MarkerRenderer } from './click/marker-renderer';
@@ -39,10 +38,9 @@ const HOOKS: CaptchaHooks = {
 /**
  * 点选类型的适配器：画布几何、序号标记、波纹与点击输入。
  * 弹窗骨架、加载遮罩、反馈条、守卫与轮次状态机全部由 core 提供，
- * 答案通过 `ctx.commit()` 交回内核，本类不直接发校验请求。
+ * 背景图的渲染仪式走 `CanvasAdapter`，答案通过 `ctx.commit()` 交回内核，本类不直接发校验请求。
  */
-class ClickAdapter extends CaptchaAdapter {
-  private canvas!: CanvasSurface;
+class ClickAdapter extends CanvasAdapter {
   private markers!: MarkerRenderer;
   private ripple!: Ripple;
   private click!: ClickHandler;
@@ -53,7 +51,7 @@ class ClickAdapter extends CaptchaAdapter {
     this.canvas = new CanvasSurface(ctx.dom, ctx.state, { selectors: [SEL.image], hide: 'visibility' });
     this.markers = new MarkerRenderer(ctx.dom, this.canvas);
     this.ripple = new Ripple(ctx.dom);
-    this.click = new ClickHandler(ctx.dom, ctx.state, this.markers, this.ripple, () => ctx.commit());
+    this.click = new ClickHandler(ctx, this.markers, this.ripple);
   }
 
   buildModal(): HTMLElement {
@@ -85,28 +83,15 @@ class ClickAdapter extends CaptchaAdapter {
     this.click.reset();
     this.markers.fadeOut();
     this.ripple.clear();
-    this.canvas.setVisible(false);
-    this.canvas.clear();
-    this.ctx.loading.show();
+    this.clearCanvas();
   }
 
   async render(data: CaptchaData): Promise<void> {
-    const { state } = this.ctx;
-    state.imgWidth = data.bg_width || DEFAULT_BG.width;
-    state.imgHeight = data.bg_height || DEFAULT_BG.height;
     this.click.expect(data.char_count);
     this.ctx.setHint(data.hint ?? (this.ctx.options as Options).hintText);
-    this.canvas.resize(state.imgWidth, state.imgHeight);
-    this.ctx.emitRefresh();
-
-    const image = await loadImage(data.image_base64);
-    // 解码失败时让异常抛给门面：本轮判失败、遮罩转错误态，不会画出一张空图。
-    this.canvas.setVisible(true);
-    this.canvas.measure();
-    this.canvas.drawBackground(image);
+    await this.paintBackground(data);
     this.markers.clear();
-    state.imgLoaded = true;
-    this.ctx.loading.hide();
+    this.markReady();
   }
 
   collectAnswer(): Record<string, unknown> {
@@ -127,17 +112,13 @@ class ClickAdapter extends CaptchaAdapter {
  * 文字点选验证码前端门面。
  * 公开 API 与轮次状态机由 xq-captcha-core 的 BaseCaptcha 提供。
  */
-export class ClickCaptcha extends BaseCaptcha {
-  private readonly clickAdapter: ClickAdapter;
-
+export class ClickCaptcha extends BaseCaptcha<ClickAdapter> {
   constructor(options: Partial<Options> = {}) {
-    const adapter = new ClickAdapter();
-    super(adapter, HOOKS, options);
-    this.clickAdapter = adapter;
+    super(new ClickAdapter(), HOOKS, options);
   }
 
   /** 本轮已采集的点击坐标（图片像素系），供宿主演示与自测查看。 */
   getClickPoints(): TrackPoint[] {
-    return this.clickAdapter.points;
+    return this.adapter.points;
   }
 }

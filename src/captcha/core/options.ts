@@ -16,9 +16,6 @@ export const DEFAULT_OPTIONS: Options = {
   hintText: '请依次点击指定字符',
 };
 
-/** 后端未下发尺寸时的兜底，与模板里画布的 width / height 属性同源。 */
-export const DEFAULT_BG = { width: 240, height: 150 } as const;
-
 export function resolveOptions(overrides: Partial<Options> = {}): Options {
   return resolveCoreOptions(DEFAULT_OPTIONS, overrides);
 }

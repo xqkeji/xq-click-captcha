@@ -1,4 +1,4 @@
-import { PointRecorder, type Dom, type RoundState, type TrackPoint } from 'xq-captcha-core';
+import { PointRecorder, type CaptchaContext, type TrackPoint } from 'xq-captcha-core';
 import { SEL } from '../core/selectors';
 import type { MarkerRenderer } from './marker-renderer';
 import type { Ripple } from './ripple';
@@ -13,8 +13,7 @@ const DEFAULT_CHAR_COUNT = 4;
  * 采集与计时用 core 的 PointRecorder：不预先 begin，t 以首次点击为 0 点，
  * 与后端 ClickTimingValidator 的口径一致。
  *
- * 作答是否被接受、何时发校验请求由内核决定（`onCommit` 只是「答完了」的通知），
- * 本类不再自己判类型，也不再直接提交答案。
+ * 能否作答只问内核的 `ctx.acceptsInput()`（图片就绪且轮次 ready），本类不维护输入锁。
  */
 export class ClickHandler {
   private readonly recorder = new PointRecorder();
@@ -22,11 +21,9 @@ export class ClickHandler {
   private listener: ((event: MouseEvent) => void) | null = null;
 
   constructor(
-    private readonly dom: Dom,
-    private readonly state: RoundState,
+    private readonly ctx: CaptchaContext,
     private readonly markers: MarkerRenderer,
     private readonly ripple: Ripple,
-    private readonly onCommit: () => void,
   ) {}
 
   get samples(): TrackPoint[] {
@@ -39,7 +36,7 @@ export class ClickHandler {
   }
 
   attach(): void {
-    const canvas = this.dom.query<HTMLCanvasElement>(SEL.image);
+    const canvas = this.ctx.dom.query<HTMLCanvasElement>(SEL.image);
 
     if (!canvas || this.listener) {
       return;
@@ -50,7 +47,7 @@ export class ClickHandler {
   }
 
   detach(): void {
-    const canvas = this.dom.query<HTMLCanvasElement>(SEL.image);
+    const canvas = this.ctx.dom.query<HTMLCanvasElement>(SEL.image);
 
     if (canvas && this.listener) {
       canvas.removeEventListener('click', this.listener);
@@ -64,7 +61,9 @@ export class ClickHandler {
   }
 
   private handle(event: MouseEvent): void {
-    if (this.state.busy || !this.state.imgLoaded) {
+    const { state } = this.ctx;
+
+    if (!this.ctx.acceptsInput()) {
       return;
     }
 
@@ -77,7 +76,7 @@ export class ClickHandler {
 
     const x = Math.round(((event.clientX - rect.left) * canvas.width) / rect.width);
     const y = Math.round(((event.clientY - rect.top) * canvas.height) / rect.height);
-    const { imgWidth, imgHeight } = this.state;
+    const { imgWidth, imgHeight } = state;
 
     if (x < -EDGE_SLACK || x > imgWidth + EDGE_SLACK || y < -EDGE_SLACK || y > imgHeight + EDGE_SLACK) {
       return;
@@ -93,8 +92,7 @@ export class ClickHandler {
     this.ripple.at(event.clientX, event.clientY);
 
     if (count >= this.charCount) {
-      this.state.busy = true;
-      this.onCommit();
+      this.ctx.commit();
     }
   }
 }
