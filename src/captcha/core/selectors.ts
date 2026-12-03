@@ -29,8 +29,6 @@ export const SEL = {
 export const CLS = {
   /** 触发器上的呼吸点动画。 */
   triggerPulse: 'xq-captcha-pulse',
-  /** 验证通过后挂在触发器上的状态类。 */
-  passed: 'xq-captcha-passed',
   /** 模态内容盒的失败抖动。 */
   shake: 'xq-captcha-shake',
   /** 加载失败态。 */
@@ -48,6 +46,3 @@ export const CLS = {
 
 /** 标记「已绑定」的 dataset 键，对应属性 data-xq-captcha-bound。 */
 export const BOUND_ATTR = 'xqCaptchaBound';
-
-/** 宿主表单提交失败时派发的事件；仅当表单内含本组件才复位。 */
-export const FORM_ERROR_EVENT = 'xq.form.error';

@@ -109,6 +109,7 @@ import 'xq-click-captcha/dist/css/xq-click-captcha.min.css';
 
 组件本身不拦截表单提交。若希望「验证没通过时表单提交不了、并给出原生提示」，在表单里预置上面的守卫输入框即可——它用 Bootstrap `visually-hidden` 隐藏但可聚焦，组件通过 `setCustomValidity` 控制它：未通过时带上 `data-xq-guard-text` 的提示让浏览器拦截提交，通过后清空提示并写入令牌。要点：
 
+- **守卫不是安全边界。** `setCustomValidity` 与隐藏字段只存在于浏览器里，curl、改 DOM、直接打接口都能绕过它；服务端必须自己校验令牌（`xqkeji/captcha` 的 `SecondaryToken::verify($token, $type)`），组件的拦截只是让用户早点看到提示。
 - **表单不要加 `novalidate`**，否则原生验证失效。
 - 守卫输入框按 `inputName`（默认 `xq_captcha_token`）在触发器所属表单内查找，多实例各自在自己的表单里不会串写。
 - `backend_only` 模式通过后无令牌，守卫仍会放行，但不写值；安全仍然靠后端会话校验兜底。
@@ -163,8 +164,13 @@ captcha
 
 ```ts
 interface Transport {
-  /** 2xx 时 resolve 响应文本，其余情况 reject HttpError。 */
-  request(method: 'GET' | 'POST', url: string, data?: Record<string, string>): Promise<string>;
+  /** 2xx 时 resolve 响应文本，其余情况 reject HttpError；signal 中止时 reject AbortError。 */
+  request(
+    method: 'GET' | 'POST',
+    url: string,
+    data?: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<string>;
 }
 ```
 
@@ -192,6 +198,8 @@ const backend: Transport = USE_REAL_BACKEND
 ```
 
 内置 `FetchTransport` 用 `application/json` 提交（请求体为 JSON，点选坐标数组直接作为 `points` 传入）、`credentials: 'same-origin'` 带上同源 Cookie（答案存在后端会话里），超时用 `AbortController` 中断。`HttpError.status` 沿用上游语义：`-1` 超时、`0` 网络错误、其余为 HTTP 状态码。
+
+组件每轮请求都带自己的 `AbortSignal`：换图、关闭弹窗、`dispose()` 都会中止在途请求，被中止的响应既不画图也不报错（reject `AbortError`，内核直接丢弃这一轮）。自定义 `transport` 时要转发这个 `signal`，否则旧图会画到新轮次上。
 
 > 后端需按 JSON 请求体解析（PHP 用 `json_decode(file_get_contents('php://input'), true)`，`$_POST` 不会填充）。
 
@@ -241,7 +249,7 @@ const backend: Transport = USE_REAL_BACKEND
 | `bg_width` / `bg_height` | 画布尺寸，前端据此设置 canvas 的 `width`/`height` 属性 |
 | `char_count` | 需要点击的字符数，缺省按 4 |
 | `hint` | 提示文字，如 `请依次点击：甲 → 乙 → 丙`。**字符坐标即答案，后端从不下发** |
-| `challenge_id` | 本轮图片的挑战标识。组件保存在实例状态里，校验时原样带回；缺失时退回「按会话存一份」的旧路径 |
+| `challenge_id` | 本轮图片的挑战标识。组件把它绑在当前轮次上（`roundId`），校验时原样带回；缺失时退回「按会话存一份」的旧路径 |
 
 ### POST `checkUrl`
 
@@ -283,12 +291,13 @@ const backend: Transport = USE_REAL_BACKEND
 | 刷新按钮 | `.xq-captcha-refresh`（Bootstrap `.btn.btn-sm.btn-outline-secondary`） |
 | 点击扩散波纹 | `.xq-captcha-tap-wave` |
 | 触发器呼吸点 | `.xq-captcha.xq-captcha-pulse` |
+| 触发器通过态 | `.xq-captcha.btn-success`（由 hooks 声明，通过时摘掉 `btn-outline-primary`） |
 
 弹窗结构为 Bootstrap 标准三层：`.modal > .modal-dialog.modal-dialog-centered > .modal-content > .modal-header / .modal-body / .modal-footer`。遮罩由 Modal JS 动态插入的 `.modal-backdrop` 提供，组件不再自建遮罩或接管 `body.style.overflow`。
 
 画布 `.xq-captcha-image` 以 CSS 宽度 100% / 高度 `auto` 显示，由 `width` / `height` 属性的固有比例推出尺寸；后端改画布尺寸时前端样式无需跟着改。标记层与画布同盒，徽标用**百分比**定位（`left/top = 坐标 ÷ 图片尺寸`），因此天然跟随缩放，不依赖画布像素坐标系。切换图片时画布用 `visibility` 隐藏而非 `hidden`，舞台高度不会塌，加载遮罩尺寸始终一致。
 
-主题由 [`src/captcha/ui/theme.ts`](src/captcha/ui/theme.ts) 写入 `<html data-bs-theme>`：显式 `light` / `dark` 直接落盘；`auto` 用 `matchMedia('(prefers-color-scheme: dark)')` 解析成 `light` / `dark` 后再写入，并监听系统偏好变化。Bootstrap 内核只识别 `light` / `dark`，所以 `auto` 在 JS 层解析，组件不复制任何暗色令牌。所有颜色取自 `--bs-*` 设计令牌。
+主题由 core 的 `ThemeController`（[`xq-captcha-core/src/ui/theme.ts`](https://github.com/xqkeji/xq-captcha-core/blob/main/src/ui/theme.ts)）写到**本包弹窗根节点**的 `data-bs-theme`——不写 `<html>`，同页同时挂点选与滑动两个实例时才不会互相覆盖页面级主题：显式 `light` / `dark` 直接落盘；`auto` 用 `matchMedia('(prefers-color-scheme: dark)')` 解析成 `light` / `dark` 后再写入，并监听系统偏好变化。Bootstrap 内核只识别 `light` / `dark`，所以 `auto` 在 JS 层解析，组件不复制任何暗色令牌。所有颜色取自 `--bs-*` 设计令牌。
 
 ## 交互与无障碍
 
@@ -318,14 +327,11 @@ const backend: Transport = USE_REAL_BACKEND
 ```
 src/
 ├── captcha/                   组件本体（按职责拆分）
-│   ├── click-captcha.ts       门面：编排各部件、对外 API 与回调
+│   ├── click-captcha.ts       点选适配器（CaptchaAdapter）+ 门面 hooks
 │   ├── index.ts               公共导出 + 页面级默认实例 + installGlobal
-│   ├── core/                  options / types / selectors / state / dom / http / data-client / callbacks
-│   ├── render/                canvas（图片画布与坐标换算）/ image-loader
+│   ├── core/                  options / selectors（本包自有选项与 DOM 契约；其余能力直接从 xq-captcha-core 导入）
 │   ├── click/                 click-handler / marker-renderer（DOM 徽标）/ ripple
-│   ├── ui/                    template（Bootstrap Modal 标记）/ modal（Modal JS 封装）
-│   │                          trigger / theme / loading / message / hint / hidden-input
-│   └── verify/                submitter / response（响应规范化与错误文案）
+│   └── ui/                    template（弹窗骨架 spec + 舞台标记）
 ├── ts/index.ts                组件库入口（unbuild + esbuild 共用，挂全局实例）
 ├── demo/                      mock-backend / mock-images（仅演示页）
 ├── main.ts                    演示页入口
@@ -347,11 +353,17 @@ html/                          演示页产物（npm run html，不发布）
 
 ## 共享核心 xq-captcha-core
 
-请求传输、响应解析、回调、状态、选项合并与门面编排（含 `BaseCaptcha`）已抽到独立包 [`xq-captcha-core`](https://github.com/xqkeji/xq-captcha-core)，由 `xq-click-captcha` 与 `xq-slide-captcha` 共同依赖，避免两处重复维护。本包只保留点选特有的交互、标记、画布与弹窗 DOM。公开 API 与后端协议不变。
+请求传输、响应解析、令牌缓存、轮次状态机、UI 外壳（弹窗 / 反馈条 / 触发器 / 加载遮罩 / 画布几何 / 表单守卫）与门面编排都在独立包 [`xq-captcha-core`](https://github.com/xqkeji/xq-captcha-core) 里，由 `xq-click-captcha` 与 `xq-slide-captcha` 共同依赖，避免两处重复维护导致行为漂移。本包只剩点选特有的输入与标记：
+
+- `ClickAdapter extends CaptchaAdapter`：`buildModal`（把弹窗骨架 spec 交给 core 的 `buildModalShell`）、`render`、`collectAnswer`、`reset` 四个必选方法，外加 `attach` / `detach` / `prepareRefresh` / `markFailures` / `onShown` / `destroy` 里本包需要的覆盖。
+- `HOOKS: CaptchaHooks`：日志前缀、`type`、默认选项、弹窗外壳选择器与类名、加载遮罩结构、触发器选择器与状态类名。核心不再判 `type === 'click'`，差异全部走这两处声明。
+- 作答完成只能调 `ctx.commit()`：内核负责取答案、挂本轮 `challenge_id`、走状态机并发校验请求，适配器没有直接提交或写令牌的通道。
+
+公开 API 与后端协议不变。
 
 - **发布顺序**：先发 `xq-captcha-core`，再发本包；三者都用 OIDC Trusted Publishing，打 `v*` tag 触发。
 - **本地开发**：`npm install` 后若 core 用 `file:` 链接，Vite 的 `xq-cp-dep` 插件无法对 symlink 建链（EPERM）。本地验证时把 `node_modules/xq-captcha-core` 换成真实目录拷贝即可；正式发布走 npm 版本依赖，无此问题。
-- **回归测试**：core 自带 `npm test`（node:test，覆盖响应解析、选项合并、transport、数据校验，14 项）。
+- **回归测试**：core 自带 `npm test`（node:test，69 项，覆盖轮次状态机、响应解析、选项合并、transport、载荷、门面编排生命周期、dispose、表单守卫、坐标采集器与新类型接入）。
 
 同页同时使用点选包与滑动包时，两个弹窗各有独立 id（`#xq-captcha-modal` / `#xq-slide-captcha-modal`），弹窗内查询限定在各自作用域，令牌输入框限定在各自表单，`data-bs-theme` 只写自己的弹窗，互不干扰。
 

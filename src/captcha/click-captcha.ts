@@ -1,147 +1,143 @@
 import {
   BaseCaptcha,
-  CaptchaBehaviour,
-  type BaseOptions,
+  CanvasSurface,
+  CaptchaAdapter,
+  loadImage,
+  type CaptchaContext,
   type CaptchaData,
   type CaptchaHooks,
-  type ClickPoint,
+  type TrackPoint,
 } from 'xq-captcha-core';
-import { resolveOptions, type Options } from './core/options';
-import { BOUND_ATTR, SEL } from './core/selectors';
+import { DEFAULT_BG, resolveOptions, type Options } from './core/options';
+import { BOUND_ATTR, CLS, SEL } from './core/selectors';
 import { ClickHandler } from './click/click-handler';
 import { MarkerRenderer } from './click/marker-renderer';
 import { Ripple } from './click/ripple';
-import { CaptchaCanvas } from './render/canvas';
-import { loadImage } from './render/image-loader';
-import { Hint } from './ui/hint';
-import { Loading } from './ui/loading';
-import { buildModal } from './ui/template';
+import { buildModal, LOADING_SPEC } from './ui/template';
 
 const HOOKS: CaptchaHooks = {
   logPrefix: 'xq-click-captcha',
   type: 'click',
   defaultOptions: resolveOptions({}),
-  modalSelector: SEL.modal,
-  contentSelector: SEL.content,
-  shakeClass: 'xq-captcha-shake',
-  messageSelectors: { msgOk: SEL.msgOk, msgError: SEL.msgError },
-  triggerClasses: { ripple: 'xq-captcha-pulse', verified: 'xq-captcha-passed' },
-  triggerSelector: SEL.trigger,
-  useModalCloseHook: true,
+  shell: {
+    modal: SEL.modal,
+    content: SEL.content,
+    shakeClass: CLS.shake,
+    messages: { msgOk: SEL.msgOk, msgError: SEL.msgError },
+    refresh: SEL.refresh,
+    hint: SEL.hint,
+    boundAttr: BOUND_ATTR,
+  },
+  loading: LOADING_SPEC,
+  // 通过态沿用实心 btn-success（摘掉 btn-outline-primary），呼吸点类名是本包自有的。
+  trigger: {
+    selector: SEL.trigger,
+    classes: { ripple: CLS.triggerPulse, success: 'btn-success', successSolid: true },
+  },
 };
 
-/** 点选包的类型特有行为；共享 state/dom/options 由基类注入。 */
-class ClickBehaviour extends CaptchaBehaviour {
-  private canvas!: CaptchaCanvas;
+/**
+ * 点选类型的适配器：画布几何、序号标记、波纹与点击输入。
+ * 弹窗骨架、加载遮罩、反馈条、守卫与轮次状态机全部由 core 提供，
+ * 答案通过 `ctx.commit()` 交回内核，本类不直接发校验请求。
+ */
+class ClickAdapter extends CaptchaAdapter {
+  private canvas!: CanvasSurface;
   private markers!: MarkerRenderer;
   private ripple!: Ripple;
-  private hint!: Hint;
-  private loading!: Loading;
-  private click: ClickHandler | null = null;
+  private click!: ClickHandler;
 
-  protected override onContextReady(): void {
-    this.canvas = new CaptchaCanvas(this.ctx.dom, this.ctx.state);
-    this.markers = new MarkerRenderer(this.ctx.dom, this.canvas);
-    this.ripple = new Ripple(this.ctx.dom);
-    this.hint = new Hint(this.ctx.dom, this.ctx.options as Options);
-    this.loading = new Loading(this.ctx.dom);
-    this.click = new ClickHandler(this.ctx.dom, this.ctx.state, this.markers, this.ripple, (points) => {
-      this.ctx.submit({ points });
-    });
+  override bindContext(ctx: CaptchaContext): void {
+    super.bindContext(ctx);
+    // core 只有一张背景画布；换图时用 visibility 收起，舞台高度才不会塌。
+    this.canvas = new CanvasSurface(ctx.dom, ctx.state, { selectors: [SEL.image], hide: 'visibility' });
+    this.markers = new MarkerRenderer(ctx.dom, this.canvas);
+    this.ripple = new Ripple(ctx.dom);
+    this.click = new ClickHandler(ctx.dom, ctx.state, this.markers, this.ripple, () => ctx.commit());
   }
 
-  buildModal(options: BaseOptions): HTMLElement {
-    return buildModal(options as Options);
+  buildModal(): HTMLElement {
+    return buildModal(this.ctx.options as Options);
   }
 
-  attachInteraction(): void {
-    this.click?.attach();
+  override attach(): void {
+    this.click.attach();
   }
 
-  detachInteraction(): void {
-    this.click?.detach();
+  override detach(): void {
+    this.click.detach();
   }
 
-  resetForShow(): void {
-    this.click?.reset();
+  override destroy(): void {
+    this.markers.dispose();
+  }
+
+  reset(): void {
+    this.click.reset();
     this.markers.clear();
   }
 
-  suspendInteraction(): void {
-    // 点选没有进行中的拖动，无需挂起。
-  }
-
-  prepareRefresh(): void {
-    this.click?.reset();
+  /**
+   * 换图前的清理刻意不调 `super.prepareRefresh()`：默认实现里的 reset()
+   * 会立刻抹掉徽标，而这里要让上一轮的点位淡出 260ms 再清空。
+   */
+  override prepareRefresh(): void {
+    this.click.reset();
     this.markers.fadeOut();
     this.ripple.clear();
     this.canvas.setVisible(false);
     this.canvas.clear();
-    this.loading.show();
+    this.ctx.loading.show();
   }
 
-  async applyData(data: CaptchaData): Promise<void> {
-    this.ctx.state.imgWidth = data.bg_width || 240;
-    this.ctx.state.imgHeight = data.bg_height || 150;
-    this.ctx.state.charCount = data.char_count || 4;
-    this.hint.forClick(data.hint);
-
-    this.canvas.resize(this.ctx.state.imgWidth, this.ctx.state.imgHeight);
+  async render(data: CaptchaData): Promise<void> {
+    const { state } = this.ctx;
+    state.imgWidth = data.bg_width || DEFAULT_BG.width;
+    state.imgHeight = data.bg_height || DEFAULT_BG.height;
+    this.click.expect(data.char_count);
+    this.ctx.setHint(data.hint ?? (this.ctx.options as Options).hintText);
+    this.canvas.resize(state.imgWidth, state.imgHeight);
     this.ctx.emitRefresh();
 
-    try {
-      const image = await loadImage(data.image_base64);
-      this.canvas.setVisible(true);
-      this.canvas.measure();
-      this.canvas.drawBackground(image);
-      this.markers.clear();
-      this.ctx.state.imgLoaded = true;
-      this.loading.hide();
-    } catch (error) {
-      console.error('xq-click-captcha: 验证码图片加载失败', error);
-      this.loading.fail();
-    }
+    const image = await loadImage(data.image_base64);
+    // 解码失败时让异常抛给门面：本轮判失败、遮罩转错误态，不会画出一张空图。
+    this.canvas.setVisible(true);
+    this.canvas.measure();
+    this.canvas.drawBackground(image);
+    this.markers.clear();
+    state.imgLoaded = true;
+    this.ctx.loading.hide();
   }
 
-  override onDataError(): void {
-    this.loading.fail();
+  collectAnswer(): Record<string, unknown> {
+    return { points: this.click.samples };
   }
 
-  markFailures(): void {
-    this.markers.markErrors(this.click?.samples ?? []);
+  override markFailures(): void {
+    this.markers.markErrors(this.click.samples);
   }
 
-  beforeFailRefresh(): void {
-    this.click?.reset();
-  }
-
-  get samples(): ClickPoint[] {
-    return this.click?.samples ?? [];
+  /** 本轮已采集的点击坐标。 */
+  get points(): TrackPoint[] {
+    return this.click.samples;
   }
 }
 
 /**
  * 文字点选验证码前端门面。
- * 公开 API 由 xq-captcha-core 的 BaseCaptcha 提供。
+ * 公开 API 与轮次状态机由 xq-captcha-core 的 BaseCaptcha 提供。
  */
 export class ClickCaptcha extends BaseCaptcha {
-  private readonly clickBehaviour: ClickBehaviour;
+  private readonly clickAdapter: ClickAdapter;
 
   constructor(options: Partial<Options> = {}) {
-    const behaviour = new ClickBehaviour();
-    super(behaviour, HOOKS, options);
-    this.clickBehaviour = behaviour;
+    const adapter = new ClickAdapter();
+    super(adapter, HOOKS, options);
+    this.clickAdapter = adapter;
   }
 
-  override init(options?: Partial<Options>): this {
-    return super.init(options as Partial<BaseOptions>);
-  }
-
-  getClickPoints(): ClickPoint[] {
-    return this.clickBehaviour.samples;
-  }
-
-  protected override bindTools(): void {
-    this.bindButton(SEL.refresh, () => this.refresh(), BOUND_ATTR);
+  /** 本轮已采集的点击坐标（图片像素系），供宿主演示与自测查看。 */
+  getClickPoints(): TrackPoint[] {
+    return this.clickAdapter.points;
   }
 }

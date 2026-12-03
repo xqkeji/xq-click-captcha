@@ -3,10 +3,8 @@ import 'bootstrap/dist/css/bootstrap.min.css';
 // 避免重复注册 data-bs-dismiss 委托监听、造成双实例。
 import 'bootstrap/js/dist/collapse';
 import { domReady } from 'xq-util';
+import { FetchTransport, parseCheckResponse, type Theme, type Transport } from 'xq-captcha-core';
 import { ClickCaptcha } from './captcha/click-captcha';
-import { FetchTransport, type Transport } from './captcha/core/http';
-import type { Theme } from './captcha/core/types';
-import { parseCheckResponse } from './captcha/verify/response';
 import { MockBackend, type MockMode } from './demo/mock-backend';
 import './styles/index.scss';
 import './styles/demo.scss';

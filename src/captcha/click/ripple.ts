@@ -1,4 +1,4 @@
-import type { Dom } from '../core/dom';
+import type { Dom } from 'xq-captcha-core';
 import { CLS, SEL } from '../core/selectors';
 
 /** 点击处的一次性扩散波纹。定位以画布舞台为基准，尺寸与动画都在样式表里。 */

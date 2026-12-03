@@ -1,7 +1,5 @@
-import type { Dom } from '../core/dom';
+import type { CanvasSurface, Dom, TrackPoint } from 'xq-captcha-core';
 import { CLS, SEL } from '../core/selectors';
-import type { ClickPoint } from '../core/types';
-import type { CaptchaCanvas } from '../render/canvas';
 
 /** 与样式表中标记层的 opacity transition 时长一致。 */
 const FADE_MS = 260;
@@ -17,7 +15,7 @@ export class MarkerRenderer {
 
   constructor(
     private readonly dom: Dom,
-    private readonly canvas: CaptchaCanvas,
+    private readonly canvas: CanvasSurface,
   ) {}
 
   mark(x: number, y: number, order: number): void {
@@ -32,7 +30,7 @@ export class MarkerRenderer {
     this.badges.push(badge);
   }
 
-  markErrors(points: ClickPoint[]): void {
+  markErrors(points: TrackPoint[]): void {
     const layer = this.layer;
 
     if (!layer) {

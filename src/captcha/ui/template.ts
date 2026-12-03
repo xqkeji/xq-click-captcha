@@ -1,141 +1,87 @@
-import type { Options } from '../core/options';
-import { SEL } from '../core/selectors';
+import { buildModalShell, el, type LoadingSpec, type ModalShellSpec } from 'xq-captcha-core';
+import { DEFAULT_BG, type Options } from '../core/options';
+import { CLS, SEL } from '../core/selectors';
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className = '',
-  attrs: Record<string, string> = {},
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-
-  if (className) {
-    node.className = className;
-  }
-
-  for (const [name, value] of Object.entries(attrs)) {
-    node.setAttribute(name, value);
-  }
-
-  return node;
-}
+/** 标题节点 id：根节点的 aria-labelledby 与标题自身共用。 */
+const TITLE_ID = 'xq-captcha-modal-title';
 
 /**
- * 弹窗结构完全采用 Bootstrap 5 的 Modal 标记：
- * .modal > .modal-dialog > .modal-content > header/body/footer。
- * 遮罩、焦点陷阱、ESC 关闭与 body 滚动锁定都由 Bootstrap Modal JS 负责。
- *
- * 所有文案走 textContent / setAttribute，不拼 innerHTML，
- * 避免宿主配置或后端下发内容被当成标记执行。
+ * 加载遮罩的结构声明：显隐与失败态的状态机在 core 的 Loading 里，
+ * 这里只提供本包的类名与文案。
  */
-export function buildModal(options: Options): HTMLElement {
-  const existing = document.querySelector<HTMLElement>(SEL.modal);
+export const LOADING_SPEC: LoadingSpec = {
+  selector: SEL.loading,
+  spinnerClass: 'spinner-border spinner-border-sm text-primary',
+  srLabel: '加载中...',
+  errorClass: CLS.loadingError,
+  hiddenClass: CLS.hidden,
+};
 
-  if (existing) {
-    return existing;
-  }
-
-  const modal = el('div', 'modal fade xq-captcha-modal', {
-    id: 'xq-captcha-modal',
-    'data-xq-captcha-kind': 'click',
-    tabindex: '-1',
-    'aria-labelledby': 'xq-captcha-modal-title',
-    'aria-hidden': 'true',
-  });
-
-  const dialog = el('div', 'modal-dialog modal-dialog-centered');
-  const content = el('div', 'modal-content');
-
-  // header：标题 + Bootstrap 原生关闭按钮（data-bs-dismiss 交给 Modal JS 处理）。
-  const header = el('div', 'modal-header');
-  const title = el('h5', 'modal-title h6', { id: 'xq-captcha-modal-title' });
-  title.textContent = '安全验证';
-  header.append(title);
-
-  if (options.showClose) {
-    header.append(
-      el('button', 'btn-close', {
-        type: 'button',
-        'data-bs-dismiss': 'modal',
-        'aria-label': '关闭',
-      }),
-    );
-  }
-
-  content.append(header);
-
-  // body：画布舞台 + 提示条 + 反馈条。
-  const body = el('div', 'modal-body');
-
+/**
+ * 点选包的画布舞台：遮罩 + 背景画布 + 序号标记层 + 提示条。
+ * 标记层与画布同尺寸同位置：徽标用百分比定位，天然跟随画布缩放。
+ * 节点类名一律从 SEL 派生，命名空间只在 selectors.ts 声明一次。
+ */
+function buildStage(options: Options): HTMLElement[] {
   const stage = el('div', 'xq-captcha-stage position-relative w-100');
 
   const loading = el(
     'div',
-    'xq-captcha-loading position-absolute top-0 start-0 w-100 h-100 z-3 d-flex align-items-center justify-content-center rounded d-none',
+    `${SEL.loading.slice(1)} position-absolute top-0 start-0 w-100 h-100 z-3 d-flex align-items-center justify-content-center rounded ${CLS.hidden}`,
     { role: 'status' },
   );
 
-  const image = el('canvas', 'xq-captcha-image d-block w-100 h-auto rounded', {
-    width: '240',
-    height: '150',
+  const image = el('canvas', `${SEL.image.slice(1)} d-block w-100 h-auto rounded`, {
+    width: String(DEFAULT_BG.width),
+    height: String(DEFAULT_BG.height),
     'aria-label': '验证码图片',
   });
 
-  // 标记层与画布同尺寸同位置：徽标用百分比定位，天然跟随画布缩放。
-  const markerLayer = el('div', 'xq-captcha-marker-layer position-absolute top-0 start-0 w-100 h-100 pe-none', {
+  const markerLayer = el('div', `${SEL.markerLayer.slice(1)} position-absolute top-0 start-0 w-100 h-100 pe-none`, {
     'aria-hidden': 'true',
   });
 
   stage.append(loading, image, markerLayer);
-  body.append(stage);
 
-  const hint = el('div', 'alert alert-primary xq-captcha-hint small text-center mt-2 mb-0', { role: 'status' });
+  const hint = el('div', `alert alert-primary ${SEL.hint.slice(1)} small text-center mt-2 mb-0`, { role: 'status' });
   hint.textContent = options.hintText;
-  body.append(hint);
 
-  const error = el(
-    'div',
-    'alert alert-danger fade xq-captcha-message xq-captcha-message--error small text-center mt-2 mb-0',
-    { role: 'alert' },
-  );
-  error.hidden = true;
+  return [stage, hint];
+}
 
-  const ok = el(
-    'div',
-    'alert alert-success fade xq-captcha-message xq-captcha-message--ok small text-center mt-2 mb-0',
-    { role: 'status' },
-  );
-  ok.hidden = true;
-
-  body.append(error, ok);
-  content.append(body);
-
-  // footer：版权 + Bootstrap 刷新按钮。
-  const footer = el('div', 'modal-footer xq-captcha-footer');
-
-  const copyright = el('a', 'xq-captcha-copyright me-auto text-secondary small text-decoration-none', {
-    href: options.copyright.url,
-    target: '_blank',
-    rel: 'noopener noreferrer',
-    title: options.copyright.title,
-  });
-  copyright.textContent = options.copyright.text;
-  footer.append(copyright);
-
-  if (options.showRefresh) {
-    const refresh = el('button', 'btn btn-sm btn-outline-secondary xq-captcha-refresh', {
-      type: 'button',
+/**
+ * 弹窗骨架完全复用 core 的 Bootstrap Modal 构造（遮罩、焦点陷阱、ESC 关闭、
+ * body 滚动锁定都交给 Bootstrap Modal JS），本包只声明差异部分。
+ */
+export function shellSpec(options: Options): ModalShellSpec {
+  return {
+    id: SEL.modal.slice(1),
+    kind: 'click',
+    rootClass: SEL.modal.slice(1),
+    rootAttrs: {
+      tabindex: '-1',
+      'aria-labelledby': TITLE_ID,
+      'aria-hidden': 'true',
+    },
+    title: '安全验证',
+    titleId: TITLE_ID,
+    // 关闭按钮走 Bootstrap 的 data-bs-dismiss，hide.bs.modal 由 core 上报为用户关闭。
+    close: { mode: 'dismiss' },
+    body: { top: buildStage(options) },
+    messages: {
+      error: `alert alert-danger fade xq-captcha-message ${SEL.msgError.slice(1)} small text-center mt-2 mb-0`,
+      ok: `alert alert-success fade xq-captcha-message ${SEL.msgOk.slice(1)} small text-center mt-2 mb-0`,
+    },
+    footerClass: 'xq-captcha-footer',
+    copyrightClass: 'xq-captcha-copyright me-auto text-secondary small text-decoration-none',
+    refresh: {
+      class: `btn btn-sm btn-outline-secondary ${SEL.refresh.slice(1)}`,
+      text: '↻',
       title: '刷新',
-      'aria-label': '刷新验证码',
-    });
-    refresh.textContent = '↻';
-    footer.append(refresh);
-  }
+    },
+  };
+}
 
-  content.append(footer);
-
-  dialog.append(content);
-  modal.append(dialog);
-  document.body.append(modal);
-
-  return modal;
+export function buildModal(options: Options): HTMLElement {
+  return buildModalShell(options, shellSpec(options));
 }

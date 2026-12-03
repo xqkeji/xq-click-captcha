@@ -1,32 +1,41 @@
-import type { Dom } from '../core/dom';
+import { PointRecorder, type Dom, type RoundState, type TrackPoint } from 'xq-captcha-core';
 import { SEL } from '../core/selectors';
-import type { State } from '../core/state';
-import type { ClickPoint } from '../core/types';
-import { MarkerRenderer } from './marker-renderer';
+import type { MarkerRenderer } from './marker-renderer';
 import type { Ripple } from './ripple';
 
 /** 画布边缘外的点击容差（图片像素）。 */
 const EDGE_SLACK = 10;
+/** 后端未下发 char_count 时要求的点击数。 */
+const DEFAULT_CHAR_COUNT = 4;
 
 /**
- * 点选验证码输入。坐标换算到图片像素后上报，
- * t 以首次点击为 0 点，与后端 ClickTimingValidator 的口径一致。
+ * 点选验证码输入。坐标换算到图片像素后累计，达到本轮要求的个数即请求内核提交。
+ * 采集与计时用 core 的 PointRecorder：不预先 begin，t 以首次点击为 0 点，
+ * 与后端 ClickTimingValidator 的口径一致。
+ *
+ * 作答是否被接受、何时发校验请求由内核决定（`onCommit` 只是「答完了」的通知），
+ * 本类不再自己判类型，也不再直接提交答案。
  */
 export class ClickHandler {
-  private points: ClickPoint[] = [];
-  private start = 0;
+  private readonly recorder = new PointRecorder();
+  private charCount = DEFAULT_CHAR_COUNT;
   private listener: ((event: MouseEvent) => void) | null = null;
 
   constructor(
     private readonly dom: Dom,
-    private readonly state: State,
+    private readonly state: RoundState,
     private readonly markers: MarkerRenderer,
     private readonly ripple: Ripple,
-    private readonly onCommit: (points: ClickPoint[]) => void,
+    private readonly onCommit: () => void,
   ) {}
 
-  get samples(): ClickPoint[] {
-    return this.points;
+  get samples(): TrackPoint[] {
+    return this.recorder.samples;
+  }
+
+  /** 本轮要点几个字（出图数据下发）。 */
+  expect(count: number | undefined): void {
+    this.charCount = count || DEFAULT_CHAR_COUNT;
   }
 
   attach(): void {
@@ -51,12 +60,11 @@ export class ClickHandler {
   }
 
   reset(): void {
-    this.points = [];
-    this.start = 0;
+    this.recorder.reset();
   }
 
   private handle(event: MouseEvent): void {
-    if (this.state.type !== 'click' || this.state.busy || !this.state.imgLoaded) {
+    if (this.state.busy || !this.state.imgLoaded) {
       return;
     }
 
@@ -77,17 +85,16 @@ export class ClickHandler {
 
     const safeX = Math.max(0, Math.min(x, imgWidth));
     const safeY = Math.max(0, Math.min(y, imgHeight));
-    const now = Date.now();
+    this.recorder.record(safeX, safeY);
 
-    this.start ||= now;
-    this.points.push({ x: safeX, y: safeY, t: now - this.start });
+    const count = this.recorder.samples.length;
 
-    this.markers.mark(safeX, safeY, this.points.length);
+    this.markers.mark(safeX, safeY, count);
     this.ripple.at(event.clientX, event.clientY);
 
-    if (this.points.length >= this.state.charCount) {
+    if (count >= this.charCount) {
       this.state.busy = true;
-      this.onCommit(this.points);
+      this.onCommit();
     }
   }
 }
