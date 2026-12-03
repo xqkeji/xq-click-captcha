@@ -59,10 +59,12 @@ class ClickAdapter extends CanvasAdapter {
   }
 
   override attach(): void {
+    super.attach();
     this.click.attach();
   }
 
   override detach(): void {
+    super.detach();
     this.click.detach();
   }
 
