@@ -88,10 +88,25 @@ class ClickAdapter extends CanvasAdapter {
     this.clearCanvas();
   }
 
+  /**
+   * 画布以 `.w-100` 铺满模态内容盒，`scale` 取决于弹窗真正定稿后的显示宽度：
+   * 首绘时 Bootstrap 还没补滚动条宽度，折算基准会偏，`shown` 之后重测一次才对。
+   * 标记层用百分比定位，跟着盒子走，不需要重画。
+   */
+  override onShown(): void {
+    this.canvas.measure();
+  }
+
   async render(data: CaptchaData): Promise<void> {
     this.click.expect(data.char_count);
     this.ctx.setHint(data.hint ?? (this.ctx.options as Options).hintText);
-    await this.paintBackground(data);
+    const image = await this.paintBackground(data);
+
+    if (!image) {
+      // 解码在途时已换图：晚到的清理会抹掉新一轮已点的标记，什么都不做才对。
+      return;
+    }
+
     this.markers.clear();
     this.markReady();
   }
