@@ -288,7 +288,7 @@ const backend: Transport = USE_REAL_BACKEND
 | 标记层 / 序号徽标 / 错误徽标 | `.xq-captcha-marker-layer` / `.xq-captcha-marker` / `.xq-captcha-marker--error` |
 | 加载遮罩 | `.xq-captcha-loading`（内含 Bootstrap `.spinner-border`） |
 | 提示条 | `.xq-captcha-hint`（Bootstrap `.alert.alert-primary`） |
-| 错误 / 成功反馈条 | `.xq-captcha-message--error` / `.xq-captcha-message--ok`（Bootstrap `.alert`） |
+| 错误 / 成功反馈条 | `.xq-captcha-message` + 修饰 `.xq-captcha-message--error` / `.xq-captcha-message--ok`（Bootstrap `.alert`，绝对定位浮在舞台下沿、`pointer-events: none`） |
 | 刷新按钮 | `.xq-captcha-refresh`（Bootstrap `.btn.btn-sm.btn-outline-secondary`） |
 | 点击扩散波纹 | `.xq-captcha-tap-wave` |
 | 触发器呼吸点 | `.xq-captcha.xq-captcha-pulse` |
@@ -297,6 +297,8 @@ const backend: Transport = USE_REAL_BACKEND
 弹窗结构为 Bootstrap 标准三层：`.modal > .modal-dialog.modal-dialog-centered > .modal-content > .modal-header / .modal-body / .modal-footer`。遮罩由 Modal JS 动态插入的 `.modal-backdrop` 提供，组件不再自建遮罩或接管 `body.style.overflow`。
 
 画布 `.xq-captcha-image` 以 CSS 宽度 100% / 高度 `auto` 显示，由 `width` / `height` 属性的固有比例推出尺寸；后端改画布尺寸时前端样式无需跟着改。标记层与画布同盒，徽标用**百分比**定位（`left/top = 坐标 ÷ 图片尺寸`），因此天然跟随缩放，不依赖画布像素坐标系。切换图片时画布用 `visibility` 隐藏而非 `hidden`，舞台高度不会塌，加载遮罩尺寸始终一致。
+
+错误 / 成功反馈条同样放进舞台容器（core 的 `ModalShellSpec.messages.container`），靠 `.xq-captcha-message` 绝对定位贴住画布下沿：不撑高弹窗，也因 `pointer-events: none` 不吞掉画布底部的点击——点选的作答区正是整张图。
 
 主题由 core 的 `ThemeController`（[`xq-captcha-core/src/ui/theme.ts`](https://github.com/xqkeji/xq-captcha-core/blob/main/src/ui/theme.ts)）写到**本包弹窗根节点**的 `data-bs-theme`——不写 `<html>`，同页同时挂点选与滑动两个实例时才不会互相覆盖页面级主题：显式 `light` / `dark` 直接落盘；`auto` 用 `matchMedia('(prefers-color-scheme: dark)')` 解析成 `light` / `dark` 后再写入，并监听系统偏好变化。Bootstrap 内核只识别 `light` / `dark`，所以 `auto` 在 JS 层解析，组件不复制任何暗色令牌。所有颜色取自 `--bs-*` 设计令牌。
 

@@ -21,8 +21,9 @@ export const LOADING_SPEC: LoadingSpec = {
  * 点选包的画布舞台：遮罩 + 背景画布 + 序号标记层 + 提示条。
  * 标记层与画布同尺寸同位置：徽标用百分比定位，天然跟随画布缩放。
  * 节点类名一律从 SEL 派生，命名空间只在 selectors.ts 声明一次。
+ * 舞台同时是反馈条的容器（core 的 messages.container），条才贴得住画布下沿。
  */
-function buildStage(options: Options): HTMLElement[] {
+function buildStage(options: Options): { stage: HTMLElement; hint: HTMLElement } {
   const stage = el('div', 'xq-captcha-stage position-relative w-100');
 
   const loading = el(
@@ -46,7 +47,7 @@ function buildStage(options: Options): HTMLElement[] {
   const hint = el('div', `alert alert-primary ${SEL.hint.slice(1)} small text-center mt-2 mb-0`, { role: 'status' });
   hint.textContent = options.hintText;
 
-  return [stage, hint];
+  return { stage, hint };
 }
 
 /**
@@ -54,6 +55,8 @@ function buildStage(options: Options): HTMLElement[] {
  * body 滚动锁定都交给 Bootstrap Modal JS），本包只声明差异部分。
  */
 export function shellSpec(options: Options): ModalShellSpec {
+  const { stage, hint } = buildStage(options);
+
   return {
     id: SEL.modal.slice(1),
     kind: 'click',
@@ -67,10 +70,12 @@ export function shellSpec(options: Options): ModalShellSpec {
     titleId: TITLE_ID,
     // 关闭按钮走 Bootstrap 的 data-bs-dismiss，hide.bs.modal 由 core 上报为用户关闭。
     close: { mode: 'dismiss' },
-    body: { top: buildStage(options) },
+    body: { top: [stage, hint] },
+    // 类名里的 xq-captcha-message 是两包共用的浮层规则；绝对定位后 mt-* 不参与布局，故不带。
     messages: {
-      error: `alert alert-danger fade xq-captcha-message ${SEL.msgError.slice(1)} small text-center mt-2 mb-0`,
-      ok: `alert alert-success fade xq-captcha-message ${SEL.msgOk.slice(1)} small text-center mt-2 mb-0`,
+      container: stage,
+      error: `alert alert-danger fade xq-captcha-message ${SEL.msgError.slice(1)} small text-center mb-0`,
+      ok: `alert alert-success fade xq-captcha-message ${SEL.msgOk.slice(1)} small text-center mb-0`,
     },
     footerClass: 'xq-captcha-footer',
     copyrightClass: 'xq-captcha-copyright me-auto text-secondary small text-decoration-none',

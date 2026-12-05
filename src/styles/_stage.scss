@@ -23,6 +23,21 @@
   animation: xq-captcha-marker-in 0.18s ease-out;
 }
 
+// Bootstrap 的 alert 负责配色与圆角，这里只做覆盖定位：条浮在画布下沿，
+// 不撑高弹窗，也不吞掉画布点击（点选的作答区就是这张图）。
+.xq-captcha-message {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 6;
+  margin: 0;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.8125rem;
+  text-align: center;
+  pointer-events: none;
+}
+
 .xq-captcha-loading {
   background-color: var(--bs-body-bg);
 }
